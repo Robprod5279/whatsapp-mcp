@@ -34,6 +34,7 @@ func TestDirectory(t *testing.T) {
 	defer a.db.Close()
 	check(a.initMemory(testKey, ""))
 	a.save(lid, "", "1", "1", "École", 1, false)
+	a.save(pn, "", "1", "1", "École", 1, false)
 	a.save(pn, "", "2", "2", "ECOLE", 2, false)
 	for i := 3; i <= 120; i++ {
 		a.save(lid, "", "m"+fmt.Sprint(i), "3", "recent", int64(i), true)
@@ -69,7 +70,7 @@ func TestDirectory(t *testing.T) {
 	}
 	for _, s := range []string{"Dupont Amelie", pn, lid} {
 		r := read(Query{Chat: s, Search: "ecole", Limit: 1, Offset: 1}, false)
-		if r.Total != 2 || len(r.Items) != 1 || r.Items[0].Text != "École" {
+		if r.Total != 2 || r.Whole == nil || *r.Whole != 2 || r.Oldest != stamp(1) || len(r.Items) != 1 || r.Items[0].Text != "École" {
 			t.Fatal(r)
 		}
 	}
@@ -80,6 +81,11 @@ func TestDirectory(t *testing.T) {
 	if r := read(Query{Search: "Dupont"}, true); r.Total != 0 {
 		t.Fatal(r)
 	}
+	contacts.entries[absent] = types.ContactInfo{FullName: "Amélie Delta"}
+	if r := read(Query{Chat: "Amelie Delta", Limit: 1}, false); r.Total != 3 || len(r.Candidates) < 2 || len(r.Items) != 0 {
+		t.Fatal(r)
+	}
+	delete(contacts.entries, absent)
 	contacts.entries[j] = types.ContactInfo{FullName: "Delta"}
 	if r := read(Query{Search: "Delta", Limit: 1}, true); r.Total != 2 || r.Items[0].Chat != pn {
 		t.Fatal(r)

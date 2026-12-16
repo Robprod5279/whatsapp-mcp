@@ -25,7 +25,6 @@ func words(s string) []string {
 	}, s)
 	return strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
 }
-func compact(s string) string { return strings.Join(words(s), "") }
 
 // Bounded optimal string alignment, including adjacent transpositions.
 func near(a, b string) bool {
@@ -297,7 +296,7 @@ func (a *app) read(ctx context.Context, q Query, chats bool) (*mcp.CallToolResul
 	if chats && filter.raw == "" {
 		filter, search = search, term{}
 	}
-	all, err := a.directory(ctx, b, chats && filter.raw != "")
+	all, err := a.directory(ctx, b, filter.raw != "")
 	if err != nil {
 		return nil, Result{}, unavailable
 	}
@@ -306,7 +305,7 @@ func (a *app) read(ctx context.Context, q Query, chats bool) (*mcp.CallToolResul
 	if chats || filter.raw != "" {
 		var matches []*thread
 		for _, t := range all {
-			if t.NoHistory && (!chats || filter.raw == "") {
+			if t.NoHistory && filter.raw == "" {
 				continue
 			}
 			t.rank = t.match(filter)
@@ -330,6 +329,10 @@ func (a *app) read(ctx context.Context, q Query, chats bool) (*mcp.CallToolResul
 		}
 		if chats || len(matches) != 1 {
 			r.Total = len(matches)
+			if !chats {
+				// A one-message preview must still show multiple choices.
+				q.Limit = max(q.Limit, 2)
+			}
 			start := min(q.Offset, r.Total)
 			for _, t := range matches[start : start+min(q.Limit, r.Total-start)] {
 				if chats {
@@ -341,7 +344,7 @@ func (a *app) read(ctx context.Context, q Query, chats bool) (*mcp.CallToolResul
 			return nil, r, nil
 		}
 	}
-	stmt := "SELECT chat_jid,sender,content,is_from_me,timestamp FROM messages"
+	stmt := "SELECT chat_jid,sender,content,is_from_me,timestamp,id FROM messages"
 	var args []any
 	if selected != nil {
 		stmt += " WHERE chat_jid IN (?,?)"
@@ -359,19 +362,36 @@ func (a *app) read(ctx context.Context, q Query, chats bool) (*mcp.CallToolResul
 			seen[t.lid] = t
 		}
 	}
+	var oldest int64
+	ids := map[string]bool{}
+	phrase := " " + strings.Join(search.parts, " ") + " "
+	if search.key != "" {
+		r.Whole = new(int)
+	}
 	for rows.Next() {
+		var id string
 		var v Row
 		var ts int64
-		if rows.Scan(&v.Chat, &v.Sender, &v.Text, &v.Mine, &ts) != nil {
+		if rows.Scan(&v.Chat, &v.Sender, &v.Text, &v.Mine, &ts, &id) != nil {
 			return nil, r, unavailable
 		}
+		if selected != nil && selected.lid != "" {
+			if ids[id] {
+				continue
+			}
+			ids[id] = true
+		}
 		if search.key != "" {
-			if !strings.Contains(compact(v.Text), search.key) {
+			parts := words(v.Text)
+			if strings.Contains(" "+strings.Join(parts, " ")+" ", phrase) {
+				*r.Whole++
+			} else if !strings.Contains(strings.Join(parts, ""), search.key) {
 				continue
 			}
 		} else if !strings.Contains(v.Text, search.raw) {
 			continue
 		}
+		oldest = ts
 		r.Total++
 		if r.Total <= q.Offset || len(r.Items) >= q.Limit {
 			continue
@@ -386,6 +406,9 @@ func (a *app) read(ctx context.Context, q Query, chats bool) (*mcp.CallToolResul
 		}
 		v.Time = stamp(ts)
 		r.Items = append(r.Items, v)
+	}
+	if r.Total > 0 {
+		r.Oldest = stamp(oldest)
 	}
 	if rows.Err() != nil {
 		return nil, r, unavailable
