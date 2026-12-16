@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"go.mau.fi/whatsmeow/types"
 	"net/http/httptest"
@@ -18,11 +19,13 @@ func TestFlow(t *testing.T) {
 func testFlow(t *testing.T, callback string) {
 	path := t.TempDir() + "/inbox.db"
 	a := &app{base: "https://example.org", password: strings.Repeat("x", 40), db: openStore(path)}
+	check(a.initMemory(testKey, ""))
 	chat := "123456789@s.whatsapp.net"
 	a.save(chat, "Person", "a", "123", "bonjour", 123, false)
 	a.db.Close()
 	a.db = openStore(path)
 	defer a.db.Close()
+	check(a.initMemory(testKey, ""))
 	count := 0
 	a.send = func(_ context.Context, j types.JID, body string) (string, error) {
 		if j.String() != chat || body != "test" {
@@ -85,6 +88,18 @@ func testFlow(t *testing.T, callback string) {
 	}
 	call("initialize", `{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}`, "serverInfo")
 	call("tools/list", "{}", "send_message")
+	call("tools/call", `{"name":"save_memory","arguments":{"kind":"preference","text":"bonjour-test"}}`, "bonjour-test")
+	call("tools/call", `{"name":"search_memory","arguments":{"search":"test"}}`, "bonjour-test")
+	book, err := a.loadBook(t.Context(), a.db)
+	if err != nil || len(book) != 1 {
+		t.Fatal(err)
+	}
+	key := book[0].ID
+	call("tools/call", `{"name":"update_memory","arguments":{"id":"`+key+`","value":{"kind":"preference","text":"updated"}}}`, "updated")
+	call("tools/call", `{"name":"clear_memory","arguments":{"delete_all":false}}`, "isError")
+	call("tools/call", `{"name":"delete_memory","arguments":{"id":"`+key+`"}}`, `"deleted":1`)
+	call("tools/call", `{"name":"save_memory","arguments":{"kind":"contact","text":"Example","phone":"+12025550101","aliases":["sample"]}}`, "sample")
+	call("tools/call", `{"name":"clear_memory","arguments":{"delete_all":true}}`, `"deleted":1`)
 	call("tools/call", `{"name":"list_chats","arguments":{}}`, "Person")
 	call("tools/call", `{"name":"list_messages","arguments":{"search":"bonj"}}`, "bonjour")
 	call("tools/call", `{"name":"send_message","arguments":{"chat_jid":"1111111@s.whatsapp.net","text":"test"}}`, "isError")
@@ -97,6 +112,7 @@ func testFlow(t *testing.T, callback string) {
 func TestPairForm(t *testing.T) {
 	a := &app{base: "https://example.org", password: strings.Repeat("x", 40), db: openStore(t.TempDir() + "/test.db")}
 	defer a.db.Close()
+	check(a.initMemory(testKey, ""))
 	h := a.routes()
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", a.base+"/pair", nil))
@@ -118,6 +134,7 @@ func TestPairForm(t *testing.T) {
 func TestPrivateCheck(t *testing.T) {
 	a := &app{base: "https://example.org", password: strings.Repeat("x", 40), db: openStore(t.TempDir() + "/test.db")}
 	defer a.db.Close()
+	check(a.initMemory(testKey, ""))
 	for i, ch := range "123456" {
 		a.save("12345"+string(ch)+"@s.whatsapp.net", "<b>private"+string(ch)+"</b>", "1", "me", "secret-body", int64(i), false)
 	}
@@ -140,3 +157,5 @@ func TestPrivateCheck(t *testing.T) {
 		}
 	}
 }
+
+var testKey = base64.StdEncoding.EncodeToString(make([]byte, 32))
