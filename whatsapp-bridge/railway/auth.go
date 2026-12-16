@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,6 +66,25 @@ func (a *app) login(w http.ResponseWriter, r *http.Request, label string) bool {
 	return false
 }
 
+// Only accept Codex loopback listeners and the fixed ChatGPT callback.
+// The registered URI, including the port, is bound to the client and code.
+var loopback = regexp.MustCompile(`^http://(127\.0\.0\.1|\[::1\]|localhost):([1-9][0-9]{0,4})/callback(/[A-Za-z0-9_-]{12})?$`)
+
+func (a *app) clientID(uri string) string {
+	if uri == callback {
+		return a.hash("chatgpt-client")
+	}
+	m := loopback.FindStringSubmatch(uri)
+	if m == nil || (m[3] != "" && m[3] != "/"+digest(a.base + "/mcp")[:12]) {
+		return ""
+	}
+	port, err := strconv.ParseUint(m[2], 10, 16)
+	if err != nil || port < 1024 {
+		return ""
+	}
+	return a.hash("codex-client:" + uri)
+}
+
 var challengeRE = regexp.MustCompile(`^[a-zA-Z0-9_-]{43}$`)
 var verifierRE = regexp.MustCompile(`^[a-zA-Z0-9._~-]{43,128}$`)
 
@@ -72,15 +92,16 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	id := q.Get("client_id")
 	ch := q.Get("code_challenge")
-	if id != a.hash("chatgpt-client") || q.Get("redirect_uri") != callback || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || !challengeRE.MatchString(ch) || !a.resourceOK(q) {
+	redirect := q.Get("redirect_uri")
+	if id == "" || id != a.clientID(redirect) || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || !challengeRE.MatchString(ch) || !a.resourceOK(q) {
 		reject(w)
 		return
 	}
-	if !a.login(w, r, "Autoriser ChatGPT à lire vos discussions synchronisées et à envoyer des messages WhatsApp. Continuez uniquement si vous avez lancé cette connexion.") {
+	if !a.login(w, r, "Autoriser ChatGPT ou Codex à lire vos discussions synchronisées et à envoyer des messages WhatsApp. Continuez uniquement si vous avez lancé cette connexion.") {
 		return
 	}
-	code := a.grant("code", id, callback, ch, 120)
-	http.Redirect(w, r, callback+"?"+url.Values{"code": {code}, "state": {q.Get("state")}}.Encode(), 303)
+	code := a.grant("code", id, redirect, ch, 120)
+	http.Redirect(w, r, redirect+"?"+url.Values{"iss": {a.base}, "code": {code}, "state": {q.Get("state")}}.Encode(), 303)
 }
 func (a *app) resourceOK(q url.Values) bool {
 	return (q.Get("resource") == "" || q.Get("resource") == a.base+"/mcp") && (q.Get("scope") == "" || q.Get("scope") == "whatsapp")
@@ -89,7 +110,7 @@ func (a *app) token(w http.ResponseWriter, r *http.Request) {
 	r.ParseForm()
 	p := r.PostForm
 	id := p.Get("client_id")
-	if !a.resourceOK(p) || id != a.hash("chatgpt-client") {
+	if !a.resourceOK(p) || id == "" {
 		reject(w)
 		return
 	}
@@ -97,7 +118,7 @@ func (a *app) token(w http.ResponseWriter, r *http.Request) {
 	switch p.Get("grant_type") {
 	case "authorization_code":
 		raw, kind, redirect = p.Get("code"), "code", p.Get("redirect_uri")
-		if redirect != callback || !verifierRE.MatchString(p.Get("code_verifier")) {
+		if id != a.clientID(redirect) || !verifierRE.MatchString(p.Get("code_verifier")) {
 			reject(w)
 			return
 		}
@@ -168,7 +189,7 @@ func (a *app) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") })
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
-		output(w, 200, obj{"issuer": a.base, "authorization_endpoint": a.base + "/authorize", "token_endpoint": a.base + "/token", "registration_endpoint": a.base + "/register", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "token_endpoint_auth_methods_supported": []string{"none"}, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": []string{"whatsapp"}})
+		output(w, 200, obj{"issuer": a.base, "authorization_response_iss_parameter_supported": true, "authorization_endpoint": a.base + "/authorize", "token_endpoint": a.base + "/token", "registration_endpoint": a.base + "/register", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "token_endpoint_auth_methods_supported": []string{"none"}, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": []string{"whatsapp"}})
 	})
 	for _, path := range []string{"", "/mcp"} {
 		mux.HandleFunc("GET /.well-known/oauth-protected-resource"+path, func(w http.ResponseWriter, r *http.Request) {
@@ -179,11 +200,11 @@ func (a *app) routes() http.Handler {
 		var reg struct {
 			Redirects []string `json:"redirect_uris"`
 		}
-		if json.NewDecoder(r.Body).Decode(&reg) != nil || len(reg.Redirects) != 1 || reg.Redirects[0] != callback {
+		if json.NewDecoder(r.Body).Decode(&reg) != nil || len(reg.Redirects) != 1 || a.clientID(reg.Redirects[0]) == "" {
 			output(w, 400, obj{"error": "invalid_redirect_uri"})
 			return
 		}
-		output(w, 201, obj{"client_id": a.hash("chatgpt-client"), "redirect_uris": reg.Redirects, "token_endpoint_auth_method": "none", "grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"}})
+		output(w, 201, obj{"client_id": a.clientID(reg.Redirects[0]), "redirect_uris": reg.Redirects, "token_endpoint_auth_method": "none", "grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"}})
 	})
 	for _, method := range []string{"GET ", "POST "} {
 		mux.HandleFunc(method+"/pair", a.pair)

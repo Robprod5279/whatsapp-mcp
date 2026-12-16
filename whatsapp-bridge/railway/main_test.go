@@ -11,6 +11,11 @@ import (
 )
 
 func TestFlow(t *testing.T) {
+	for _, uri := range []string{callback, "http://127.0.0.1:45321/callback", "http://127.0.0.1:45321/callback/" + digest("https://example.org/mcp")[:12]} {
+		t.Run(uri, func(t *testing.T) { testFlow(t, uri) })
+	}
+}
+func testFlow(t *testing.T, callback string) {
 	path := t.TempDir() + "/inbox.db"
 	a := &app{base: "https://example.org", password: strings.Repeat("x", 40), db: openStore(path)}
 	chat := "123456789@s.whatsapp.net"
@@ -50,6 +55,9 @@ func TestFlow(t *testing.T) {
 	req("/pair", "password=wrong", 403)
 	req("/mcp", "{}", 401)
 	req("/register", `{"redirect_uris":["https://example.org"]}`, 400)
+	for _, bad := range []string{"http://127.0.0.1.evil.org:4444/callback", "http://127.0.0.1:65536/callback", "http://127.0.0.1:4321/callback?bad", "http://127.0.0.1:4321/callback/abcdefghijkl"} {
+		req("/register", `{"redirect_uris":["`+bad+`"]}`, 400)
+	}
 	var reg, grant map[string]any
 	json.Unmarshal(req("/register", `{"redirect_uris":["`+callback+`"]}`, 201).Body.Bytes(), &reg)
 	id := reg["client_id"].(string)
@@ -57,6 +65,10 @@ func TestFlow(t *testing.T) {
 	auth := "/authorize?client_id=" + id + "&response_type=code&redirect_uri=" + url.QueryEscape(callback) + "&code_challenge_method=S256&code_challenge=" + digest(v)
 	req(auth, "password=wrong", 403)
 	u, _ := req(auth, "password="+a.password, 303).Result().Location()
+	if !strings.HasPrefix(u.String(), callback+"?") || u.Query().Get("iss") != a.base {
+		t.Fatal("wrong callback")
+	}
+	req(strings.Replace(auth, url.QueryEscape(callback), url.QueryEscape("http://127.0.0.1:45555/callback"), 1), "password="+a.password, 400)
 	form := "client_id=" + id + "&grant_type=authorization_code&code=" + u.Query().Get("code") + "&redirect_uri=" + url.QueryEscape(callback) + "&code_verifier="
 	req("/token", form+v+"x", 400)
 	json.Unmarshal(req("/token", form+v, 200).Body.Bytes(), &grant)
