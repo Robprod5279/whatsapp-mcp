@@ -102,8 +102,9 @@ func testFlow(t *testing.T, callback string) {
 	call("tools/call", `{"name":"clear_memory","arguments":{"delete_all":true}}`, `"deleted":1`)
 	call("tools/call", `{"name":"list_chats","arguments":{}}`, "Person")
 	call("tools/call", `{"name":"list_messages","arguments":{"search":"bonj"}}`, "bonjour")
-	call("tools/call", `{"name":"send_message","arguments":{"chat_jid":"1111111@s.whatsapp.net","text":"test"}}`, "isError")
-	call("tools/call", `{"name":"send_message","arguments":{"chat_jid":"`+chat+`","text":"test"}}`, "receipt")
+	call("tools/call", `{"name":"send_message","arguments":{"chat_jid":"1111111@s.whatsapp.net","text":"test","confirmed":true}}`, "isError")
+	call("tools/call", `{"name":"send_message","arguments":{"chat_jid":"`+chat+`","text":"test","confirmed":false}}`, "isError")
+	call("tools/call", `{"name":"send_message","arguments":{"chat_jid":"`+chat+`","text":"test","confirmed":true}}`, "receipt")
 	if count != 1 {
 		t.Fatal(count)
 	}

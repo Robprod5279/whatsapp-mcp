@@ -9,3 +9,9 @@ Les outils utilisent la même autorisation OAuth WhatsApp. search_memory accepte
 Un surnom exact enregistré permet d’envoyer au numéro associé, même sans conversation synchronisée. Les autres envois exigent un JID synchronisé. Les préférences sont transmises comme contexte, sans modifier le texte d’un envoi. Le serveur ignore les messages comme source de préférences. Seul le client peut déterminer si la consigne vient directement de l’utilisateur. Après modification des outils, actualiser la liste des actions du connecteur dans ChatGPT si nécessaire.
 
 Tests locaux avec Go 1.27 et CGO disponible, depuis ce répertoire avec go test -race ./... et go vet ./...
+
+## Recherche et confirmation (1.2)
+
+Chaque lecture utilise le carnet local actuel et les associations numéro/LID du terminal. list_chats accepte search et classe les correspondances avant pagination. no_history indique un contact sans texte synchronisé. list_messages accepte un nom ou identifiant dans chat_jid et une expression dans search. En cas de candidates, faire choisir la discussion puis utiliser son identifiant exact. Les deux outils renvoient total avant limit et offset. Le périmètre couvre les textes effectivement archivés, hors messages éphémères et à vue unique.
+
+Avant chaque envoi, présenter le texte et le destinataire puis attendre la confirmation de l’utilisateur. Le serveur exige confirmed=true et ne résout jamais les correspondances approximatives pour envoyer. Le client est responsable de recueillir cette confirmation.

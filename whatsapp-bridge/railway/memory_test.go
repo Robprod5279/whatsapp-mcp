@@ -94,10 +94,10 @@ func TestMemoryLifecycle(t *testing.T) {
 		}
 		return "mock", nil
 	}
-	if _, _, err = a.deliver(ctx, nil, Send{"ex", "Bonjour"}); err == nil {
+	if _, _, err = a.deliver(ctx, nil, Send{true, "ex", "Bonjour"}); err == nil {
 		t.Fatal("old alias")
 	}
-	if _, r, err := a.deliver(ctx, nil, Send{"SAMPLE", "Bonjour"}); err != nil || r.ID != "mock" || calls != 1 {
+	if _, r, err := a.deliver(ctx, nil, Send{true, "SAMPLE", "Bonjour"}); err != nil || r.ID != "mock" || calls != 1 {
 		t.Fatal(err, r)
 	}
 	if _, n, err := a.erase(ctx, pref.ID, false); err != nil || n.Deleted != 1 {
@@ -147,6 +147,12 @@ func (linkedTest) GetLIDForPN(_ context.Context, j types.JID) (types.JID, error)
 	}
 	return types.EmptyJID, nil
 }
+func (linkedTest) GetPNForLID(_ context.Context, j types.JID) (types.JID, error) {
+	if j.User == "987654321" {
+		return types.ParseJID("12025550123@s.whatsapp.net")
+	}
+	return types.EmptyJID, nil
+}
 func TestMergedContact(t *testing.T) {
 	a := &app{db: openStore(t.TempDir() + "/test.db"), client: &whatsmeow.Client{Store: &store.Device{LIDs: linkedTest{}}}}
 	defer a.db.Close()
@@ -161,9 +167,16 @@ func TestMergedContact(t *testing.T) {
 	a.save(pn, "", "2", "2", "Earlier", 2, false)
 	a.save("987654321@lid", "Untrusted", "3", "3", "Latest", 3, false)
 	for _, alias := range []string{"EX", "Demo", "Example"} {
+		want := 1
+		if alias != "Demo" {
+			want = 2
+		}
 		_, r, err := a.read(ctx, Query{Search: alias}, true)
-		if err != nil || len(r.Items) != 1 || r.Items[0].Chat != pn || r.Items[0].Name != "Example" {
+		if err != nil || len(r.Items) != want || r.Items[0].Chat != pn || r.Items[0].Name != "Example" {
 			t.Fatal(r, err)
+		}
+		if want > 1 {
+			alias = pn
 		}
 		_, r, err = a.read(ctx, Query{Chat: alias}, false)
 		if err != nil || len(r.Items) != 2 || r.Items[0].Text != "Latest" || r.Items[1].Text != "Earlier" {
