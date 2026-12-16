@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -134,5 +136,42 @@ func TestConcurrentWrites(t *testing.T) {
 	_, p, err := a.searchMemory(t.Context(), nil, MemoryQuery{Offset: 30})
 	if err != nil || len(p.Entries) != 2 {
 		t.Fatal(err, len(p.Entries))
+	}
+}
+
+type linkedTest struct{ store.LIDStore }
+
+func (linkedTest) GetLIDForPN(_ context.Context, j types.JID) (types.JID, error) {
+	if j.User == "12025550123" {
+		return types.ParseJID("987654321@lid")
+	}
+	return types.EmptyJID, nil
+}
+func TestMergedContact(t *testing.T) {
+	a := &app{db: openStore(t.TempDir() + "/test.db"), client: &whatsmeow.Client{Store: &store.Device{LIDs: linkedTest{}}}}
+	defer a.db.Close()
+	check(a.initMemory(testKey, ""))
+	ctx := t.Context()
+	_, _, err := a.put(ctx, "", MemoryInput{Kind: "contact", Text: "Example", Aliases: []string{"Ex", "Demo"}, Phone: "+12025550123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pn := "12025550123@s.whatsapp.net"
+	a.save("12345678@s.whatsapp.net", "Example", "1", "1", "Unrelated", 1, false)
+	a.save(pn, "", "2", "2", "Earlier", 2, false)
+	a.save("987654321@lid", "Untrusted", "3", "3", "Latest", 3, false)
+	for _, alias := range []string{"EX", "Demo", "Example"} {
+		_, r, err := a.read(ctx, Query{Search: alias}, true)
+		if err != nil || len(r.Items) != 1 || r.Items[0].Chat != pn || r.Items[0].Name != "Example" {
+			t.Fatal(r, err)
+		}
+		_, r, err = a.read(ctx, Query{Chat: alias}, false)
+		if err != nil || len(r.Items) != 2 || r.Items[0].Text != "Latest" || r.Items[1].Text != "Earlier" {
+			t.Fatal(r, err)
+		}
+	}
+	_, r, err := a.read(ctx, Query{Limit: 2}, true)
+	if err != nil || len(r.Items) != 2 || r.Items[1].Chat == pn {
+		t.Fatal(r, err)
 	}
 }

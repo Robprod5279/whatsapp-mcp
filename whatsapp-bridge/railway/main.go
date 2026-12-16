@@ -195,17 +195,43 @@ func (a *app) read(ctx context.Context, q Query, chats bool) (*mcp.CallToolResul
 	if chats {
 		stmt = `SELECT jid,name,'','',0,last_message_time FROM chats WHERE (?='' OR jid IN (?,?)) AND instr(lower(name||' '||jid),lower(?)) ORDER BY last_message_time DESC LIMIT ?`
 	}
-	rows, err := a.db.QueryContext(ctx, stmt, jid, jid, lid, q.Search, q.Limit)
+	// WhatsApp may record the same person under a number and a linked ID.
+	// Match only the device's verified mapping, never a display-name guess.
+	contacts := map[string]Entry{}
+	limit := q.Limit
+	if chats {
+		for _, e := range b {
+			if e.Kind != "contact" {
+				continue
+			}
+			pn, linked := a.pairIDs(ctx, e.jid())
+			contacts[pn] = e
+			if linked != "" {
+				contacts[linked] = e
+				limit++
+			}
+		}
+	}
+	rows, err := a.db.QueryContext(ctx, stmt, jid, jid, lid, q.Search, limit)
 	r := Result{Items: []Row{}, Preferences: b.prefs(jid, lid)}
 	if err != nil {
 		return nil, r, err
 	}
 	defer rows.Close()
-	for rows.Next() {
+	seen := map[string]bool{}
+	for len(r.Items) < q.Limit && rows.Next() {
 		var v Row
 		var ts int64
 		if err = rows.Scan(&v.Chat, &v.Name, &v.Sender, &v.Text, &v.Mine, &ts); err != nil {
 			return nil, r, err
+		}
+		if e, ok := contacts[v.Chat]; ok {
+			if seen[e.ID] {
+				continue
+			}
+			seen[e.ID] = true
+			v.Chat = e.jid()
+			v.Name = e.Text
 		}
 		v.Time = time.Unix(ts, 0).UTC().Format(time.RFC3339)
 		r.Items = append(r.Items, v)
