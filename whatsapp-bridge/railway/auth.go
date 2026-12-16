@@ -1,0 +1,206 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/skip2/go-qrcode"
+)
+
+const callback = "https://chatgpt.com/connector_platform_oauth_redirect"
+
+type obj = map[string]any
+
+func output(w http.ResponseWriter, status int, v obj) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+func reject(w http.ResponseWriter) { output(w, 400, obj{"error": "invalid_request"}) }
+func enc(b []byte) string          { return base64.RawURLEncoding.EncodeToString(b) }
+func digest(v string) string       { b := sha256.Sum256([]byte(v)); return enc(b[:]) }
+func (a *app) hash(v string) string {
+	m := hmac.New(sha256.New, []byte(a.password))
+	m.Write([]byte(v))
+	return enc(m.Sum(nil))
+}
+func (a *app) grant(kind, client, redirect, challenge string, ttl int64) string {
+	token := rand.Text() + rand.Text()
+	now := time.Now().Unix()
+	a.db.Exec("DELETE FROM grants WHERE expiry<=?", now)
+	_, err := a.db.Exec("INSERT INTO grants VALUES(?,?,?,?,?,?)", a.hash(token), kind, client, redirect, challenge, now+ttl)
+	if err != nil {
+		panic("grant storage unavailable")
+	}
+	return token
+}
+func (a *app) valid(kind, t string) bool {
+	var n int
+	return len(t) > 30 && a.db.QueryRow("SELECT 1 FROM grants WHERE hash=? AND kind=? AND expiry>?", a.hash(t), kind, time.Now().Unix()).Scan(&n) == nil
+}
+func (a *app) login(w http.ResponseWriter, r *http.Request, label string) bool {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if r.Method == "POST" {
+		if r.Header.Get("Origin") != a.base || !hmac.Equal([]byte(r.PostFormValue("password")), []byte(a.password)) {
+			http.Error(w, "Accès refusé", 403)
+			return false
+		}
+		return true
+	}
+	fmt.Fprintf(w, `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>WhatsApp MCP</title><h1>WhatsApp MCP</h1><p>%s</p><form method="post"><label>Mot de passe Railway (OWNER_PASSWORD) <input required type="password" name="password"></label> <button>Autoriser</button></form></html>`, label)
+	return false
+}
+
+var challengeRE = regexp.MustCompile(`^[a-zA-Z0-9_-]{43}$`)
+var verifierRE = regexp.MustCompile(`^[a-zA-Z0-9._~-]{43,128}$`)
+
+func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	id := q.Get("client_id")
+	ch := q.Get("code_challenge")
+	if id != a.hash("chatgpt-client") || q.Get("redirect_uri") != callback || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || !challengeRE.MatchString(ch) || !a.resourceOK(q) {
+		reject(w)
+		return
+	}
+	if !a.login(w, r, "Autoriser ChatGPT à lire vos discussions synchronisées et à envoyer des messages WhatsApp. Continuez uniquement si vous avez lancé cette connexion.") {
+		return
+	}
+	code := a.grant("code", id, callback, ch, 120)
+	http.Redirect(w, r, callback+"?"+url.Values{"code": {code}, "state": {q.Get("state")}}.Encode(), 303)
+}
+func (a *app) resourceOK(q url.Values) bool {
+	return (q.Get("resource") == "" || q.Get("resource") == a.base+"/mcp") && (q.Get("scope") == "" || q.Get("scope") == "whatsapp")
+}
+func (a *app) token(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	p := r.PostForm
+	id := p.Get("client_id")
+	if !a.resourceOK(p) || id != a.hash("chatgpt-client") {
+		reject(w)
+		return
+	}
+	var raw, kind, redirect, ch string
+	switch p.Get("grant_type") {
+	case "authorization_code":
+		raw, kind, redirect = p.Get("code"), "code", p.Get("redirect_uri")
+		if redirect != callback || !verifierRE.MatchString(p.Get("code_verifier")) {
+			reject(w)
+			return
+		}
+		ch = digest(p.Get("code_verifier"))
+	case "refresh_token":
+		raw, kind = p.Get("refresh_token"), "refresh"
+	default:
+		reject(w)
+		return
+	}
+	res, err := a.db.Exec("DELETE FROM grants WHERE hash=? AND kind=? AND client=? AND redirect=? AND challenge=? AND expiry>?", a.hash(raw), kind, id, redirect, ch, time.Now().Unix())
+	if err != nil {
+		reject(w)
+		return
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		output(w, 400, obj{"error": "invalid_grant"})
+		return
+	}
+	output(w, 200, obj{"access_token": a.grant("access", id, "", "", 3600), "token_type": "Bearer", "expires_in": 3600, "scope": "whatsapp", "refresh_token": a.grant("refresh", id, "", "", 2592000)})
+}
+func (a *app) pair(w http.ResponseWriter, r *http.Request) {
+	c, err := r.Cookie("__Host-pair")
+	if err != nil || !a.valid("pair", c.Value) {
+		if !a.login(w, r, "Associer votre téléphone à ce serveur WhatsApp.") {
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "__Host-pair", Value: a.grant("pair", "", "", "", 180), Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 180})
+		http.Redirect(w, r, "/pair", 303)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if a.client.IsLoggedIn() {
+		fmt.Fprint(w, "<h1>WhatsApp connecté</h1>Vous pouvez fermer cette page.")
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.pairing && a.client.Store.GetJID().IsEmpty() {
+		a.pairing = true
+		go a.startQR()
+	}
+	fmt.Fprint(w, `<meta charset="utf-8"><meta http-equiv="refresh" content="4"><h1>Appareils connectés → Connecter un appareil</h1>`)
+	if a.qr == "" {
+		fmt.Fprint(w, "Connexion à WhatsApp en cours…")
+		return
+	}
+	png, err := qrcode.Encode(a.qr, qrcode.Medium, 420)
+	if err == nil {
+		fmt.Fprintf(w, `<img alt="Code privé WhatsApp" src="data:image/png;base64,%s">`, base64.StdEncoding.EncodeToString(png))
+	}
+}
+func (a *app) startQR() {
+	defer func() { a.mu.Lock(); a.qr = ""; a.pairing = false; a.mu.Unlock() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	ch, err := a.client.GetQRChannel(ctx)
+	if err != nil || a.client.Connect() != nil {
+		return
+	}
+	for item := range ch {
+		a.mu.Lock()
+		a.qr = item.Code
+		a.mu.Unlock()
+	}
+}
+func (a *app) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") })
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
+		output(w, 200, obj{"issuer": a.base, "authorization_endpoint": a.base + "/authorize", "token_endpoint": a.base + "/token", "registration_endpoint": a.base + "/register", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "token_endpoint_auth_methods_supported": []string{"none"}, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": []string{"whatsapp"}})
+	})
+	for _, path := range []string{"", "/mcp"} {
+		mux.HandleFunc("GET /.well-known/oauth-protected-resource"+path, func(w http.ResponseWriter, r *http.Request) {
+			output(w, 200, obj{"resource": a.base + "/mcp", "authorization_servers": []string{a.base}, "scopes_supported": []string{"whatsapp"}})
+		})
+	}
+	mux.HandleFunc("POST /register", func(w http.ResponseWriter, r *http.Request) {
+		var reg struct {
+			Redirects []string `json:"redirect_uris"`
+		}
+		if json.NewDecoder(r.Body).Decode(&reg) != nil || len(reg.Redirects) != 1 || reg.Redirects[0] != callback {
+			output(w, 400, obj{"error": "invalid_redirect_uri"})
+			return
+		}
+		output(w, 201, obj{"client_id": a.hash("chatgpt-client"), "redirect_uris": reg.Redirects, "token_endpoint_auth_method": "none", "grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"}})
+	})
+	for _, method := range []string{"GET ", "POST "} {
+		mux.HandleFunc(method+"/pair", a.pair)
+		mux.HandleFunc(method+"/authorize", a.authorize)
+	}
+	mux.HandleFunc("POST /token", a.token)
+	h := a.mcpHandler()
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || !a.valid("access", token) {
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+a.base+`/.well-known/oauth-protected-resource/mcp", scope="whatsapp"`)
+			http.Error(w, "Unauthorized", 401)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src data:; frame-ancestors 'none'; base-uri 'none'")
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		mux.ServeHTTP(w, r)
+	})
+}

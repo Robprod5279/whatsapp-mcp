@@ -1,0 +1,6 @@
+**
+!whatsapp-bridge/
+!whatsapp-bridge/railway/
+!whatsapp-bridge/railway/*.go
+!whatsapp-bridge/railway/go.mod
+!whatsapp-bridge/railway/go.sum
