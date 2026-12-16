@@ -51,8 +51,12 @@ func (a *app) valid(kind, t string) bool {
 func (a *app) login(w http.ResponseWriter, r *http.Request, label string) bool {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if r.Method == "POST" {
-		if r.Header.Get("Origin") != a.base || !hmac.Equal([]byte(r.PostFormValue("password")), []byte(a.password)) {
-			http.Error(w, "Accès refusé", 403)
+		if r.Header.Get("Origin") != a.base {
+			http.Error(w, "Ouvrez cette page directement dans votre navigateur, puis réessayez.", 403)
+			return false
+		}
+		if !hmac.Equal([]byte(strings.TrimSpace(r.PostFormValue("password"))), []byte(a.password)) {
+			http.Error(w, "Mot de passe incorrect. Vérifiez la valeur OWNER_PASSWORD dans Railway.", 403)
 			return false
 		}
 		return true
@@ -198,7 +202,7 @@ func (a *app) routes() http.Handler {
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src data:; frame-ancestors 'none'; base-uri 'none'")
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		mux.ServeHTTP(w, r)

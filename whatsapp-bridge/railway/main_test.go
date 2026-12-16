@@ -81,3 +81,24 @@ func TestFlow(t *testing.T) {
 		t.Fatal(count)
 	}
 }
+
+func TestPairForm(t *testing.T) {
+	a := &app{base: "https://example.org", password: strings.Repeat("x", 40), db: openStore(t.TempDir() + "/test.db")}
+	defer a.db.Close()
+	h := a.routes()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", a.base+"/pair", nil))
+	if w.Header().Get("Referrer-Policy") != "same-origin" {
+		t.Fatal("Browsers must send Origin for local form submissions")
+	}
+	for origin, want := range map[string]int{a.base: 303, "null": 403, "": 403, "https://other.example": 403} {
+		r := httptest.NewRequest("POST", a.base+"/pair", strings.NewReader("password=+"+a.password+"+"))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", origin)
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("origin %q got %d", origin, w.Code)
+		}
+	}
+}
