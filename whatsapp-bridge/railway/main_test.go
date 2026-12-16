@@ -114,3 +114,29 @@ func TestPairForm(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateCheck(t *testing.T) {
+	a := &app{base: "https://example.org", password: strings.Repeat("x", 40), db: openStore(t.TempDir() + "/test.db")}
+	defer a.db.Close()
+	for i, ch := range "123456" {
+		a.save("12345"+string(ch)+"@s.whatsapp.net", "<b>private"+string(ch)+"</b>", "1", "me", "secret-body", int64(i), false)
+	}
+	h := a.routes()
+	for _, method := range []string{"GET", "POST"} {
+		for _, pass := range []string{"bad", a.password} {
+			r := httptest.NewRequest(method, a.base+"/test", strings.NewReader("password="+pass))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.Header.Set("Origin", a.base)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			body := w.Body.String()
+			want := 0
+			if method == "POST" && pass == a.password {
+				want = 5
+			}
+			if strings.Contains(body, "1970-") || strings.Contains(body, "@s.whatsapp.net") || strings.Count(body, "private") != want || strings.Contains(body, "private1") || strings.Contains(body, "secret-body") || strings.Contains(body, "<b>private") || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatal("unsafe or unexpected response")
+			}
+		}
+	}
+}

@@ -208,6 +208,7 @@ func (a *app) routes() http.Handler {
 	})
 	for _, method := range []string{"GET ", "POST "} {
 		mux.HandleFunc(method+"/pair", a.pair)
+		mux.HandleFunc(method+"/test", a.testChats)
 		mux.HandleFunc(method+"/authorize", a.authorize)
 	}
 	mux.HandleFunc("POST /token", a.token)
