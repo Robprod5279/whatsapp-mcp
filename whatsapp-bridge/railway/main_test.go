@@ -88,6 +88,19 @@ func testFlow(t *testing.T, callback string) {
 	}
 	call("initialize", `{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}`, "serverInfo")
 	call("tools/list", "{}", "send_message")
+	for _, name := range []string{"list_polls", "search_polls", "get_poll", "get_poll_results", "get_poll_votes"} {
+		call("tools/list", "{}", name)
+	}
+	a.record(fakePoll("abc", 1), "Example")
+	for _, name := range []string{"list_polls", "search_polls", "get_poll", "get_poll_results", "get_poll_votes"} {
+		args := "{}"
+		if strings.HasPrefix(name, "get_") {
+			args = `{"chat_jid":"123456789@g.us","poll_id":"abc"}`
+		}
+		call("tools/call", `{"name":"`+name+`","arguments":`+args+`}`, "Synthetic question")
+	}
+	call("tools/call", `{"name":"list_messages","arguments":{"chat_jid":"123456789@g.us","search":"::list_polls"}}`, "Synthetic question")
+	call("tools/call", `{"name":"list_messages","arguments":{"chat_jid":"123456789@g.us","search":"::get_poll/abc"}}`, "Synthetic question")
 	call("tools/call", `{"name":"save_memory","arguments":{"kind":"preference","text":"bonjour-test"}}`, "bonjour-test")
 	call("tools/call", `{"name":"search_memory","arguments":{"search":"test"}}`, "bonjour-test")
 	book, err := a.loadBook(t.Context(), a.db)
