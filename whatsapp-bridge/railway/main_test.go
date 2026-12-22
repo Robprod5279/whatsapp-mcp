@@ -88,6 +88,7 @@ func testFlow(t *testing.T, callback string) {
 	}
 	call("initialize", `{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}`, "serverInfo")
 	call("tools/list", "{}", "send_message")
+	call("tools/call", `{"name":"get_sync_status","arguments":{}}`, "errors_since_restart")
 	call("tools/list", "{}", "confirm_deletion")
 	call("tools/call", `{"name":"prepare_deletion","arguments":{"chat_jid":"123456789@s.whatsapp.net","action":"messages","scope":"me","message_ids":["a"]}}`, "request_id")
 	call("tools/list", "{}", "get_attachment")

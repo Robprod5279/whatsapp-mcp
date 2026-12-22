@@ -436,7 +436,7 @@ func (a *app) addPollTools(s *mcp.Server) {
 // Compatibility for clients that cache the old MCP tool catalog. Require a
 // literal chat JID. Never turn a fuzzy search into an individual vote lookup.
 func (a *app) pollRows(ctx context.Context, q Query) (*mcp.CallToolResult, Result, error) {
-	out := Result{Items: []Row{}}
+	out := Result{Coverage:coverage,Items: []Row{}}
 	add := func(s pollSummary, v any) error {
 		body, err := json.Marshal(v)
 		if err != nil {

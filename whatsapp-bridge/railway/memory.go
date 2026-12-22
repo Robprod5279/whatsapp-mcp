@@ -297,10 +297,16 @@ func (a *app) pairIDs(ctx context.Context, jid string) (string, string) {
 	if j.Server == types.DefaultUserServer {
 		if lid, err := a.client.Store.LIDs.GetLIDForPN(ctx, j); err == nil && !lid.IsEmpty() {
 			return jid, lid.String()
+		} else if err != nil {
+			a.monitor.failures.Add(1)
+			log.Print("sync error identity_lookup")
 		}
 	} else if j.Server == types.HiddenUserServer {
 		if pn, err := a.client.Store.LIDs.GetPNForLID(ctx, j); err == nil && !pn.IsEmpty() {
 			return pn.String(), jid
+		} else if err != nil {
+			a.monitor.failures.Add(1)
+			log.Print("sync error identity_lookup")
 		}
 	}
 	return jid, ""

@@ -300,11 +300,14 @@ func (a *app) read(ctx context.Context, q Query, chats bool) (*mcp.CallToolResul
 	if err != nil {
 		return nil, Result{}, unavailable
 	}
-	r := Result{Items: []Row{}, Preferences: b.prefs("", "")}
+	lo,hi,err:=messageRange(q)
+	if err!=nil{return nil,Result{},err}
+	r := Result{Coverage:syncWarning,Items: []Row{}, Preferences: b.prefs("", "")}
 	var selected *thread
 	if chats || filter.raw != "" {
 		var matches []*thread
 		for _, t := range all {
+			if chats && (q.Start!="" || q.End!="") && (t.NoHistory || t.ts<lo || t.ts>=hi){continue}
 			if t.NoHistory && filter.raw == "" {
 				continue
 			}
@@ -344,15 +347,15 @@ func (a *app) read(ctx context.Context, q Query, chats bool) (*mcp.CallToolResul
 			return nil, r, nil
 		}
 	}
-	stmt := `SELECT chat_jid,sender,content,is_from_me,timestamp,m.id,
+	stmt := `SELECT chat_jid,sender,content,is_from_me,timestamp,m.id,coalesce(e.ms,0),
  coalesce(b.kind,''),coalesce(b.filename,''),coalesce(b.mime,''),coalesce(b.size,0),b.ref IS NOT NULL
- FROM messages m LEFT JOIN attachments b ON b.chat=m.chat_jid AND b.id=m.id`
-	var args []any
+ FROM messages m LEFT JOIN sync_edits e ON e.chat=m.chat_jid AND e.mid=m.id LEFT JOIN attachments b ON b.chat=m.chat_jid AND b.id=m.id WHERE timestamp>=? AND timestamp<?`
+	args:=[]any{lo,hi}
 	if selected != nil {
-		stmt += " WHERE chat_jid IN (?,?)"
-		args = []any{selected.Chat, selected.lid}
+		stmt += " AND chat_jid IN (?,?)"
+		args = append(args,selected.Chat,selected.lid)
 	}
-	rows, err := a.db.QueryContext(ctx, stmt+" ORDER BY timestamp DESC,chat_jid,m.id", args...)
+	rows, err := a.db.QueryContext(ctx, stmt+" ORDER BY timestamp DESC,e.ms DESC,(b.ref IS NOT NULL) DESC,(b.kind IS NOT NULL) DESC,chat_jid,m.id", args...)
 	if err != nil {
 		return nil, r, unavailable
 	}
@@ -375,15 +378,15 @@ func (a *app) read(ctx context.Context, q Query, chats bool) (*mcp.CallToolResul
 		var v Row
 		var meta Metadata
 		var hasRef bool
-		var ts int64
-		if rows.Scan(&v.Chat, &v.Sender, &v.Text, &v.Mine, &ts, &id, &meta.Kind, &meta.Name, &meta.MIME, &meta.Size, &hasRef) != nil {
+		var ts,edited int64
+		if rows.Scan(&v.Chat, &v.Sender, &v.Text, &v.Mine, &ts, &id,&edited, &meta.Kind, &meta.Name, &meta.MIME, &meta.Size, &hasRef) != nil {
 			return nil, r, unavailable
 		}
-		if selected != nil && selected.lid != "" {
-			if ids[id] {
-				continue
-			}
-			ids[id] = true
+		if edited>0 {v.Edited=time.UnixMilli(edited).UTC().Format(time.RFC3339Nano)}
+		if t:=seen[v.Chat];t!=nil && t.lid!="" {
+			key:=t.Chat+"#"+id
+			if ids[key]{continue}
+			ids[key]=true
 		}
 		if search.key != "" {
 			parts := words(v.Text + " " + meta.Name)
