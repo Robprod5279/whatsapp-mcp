@@ -25,3 +25,18 @@ func TestMediaHistoryWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectedAnchors(t *testing.T) {
+	a := fakeApp(t)
+	for k := 1; k <= 8; k++ {
+		a.save(group, "", strconv.Itoa(k), "", "hello", int64(k), k == 4)
+	}
+	a.save(voterPN, "", "other", "", "text", 2, false)
+	got, err := selectedAnchors(a.db, "1,2,4,8,99")
+	if err != nil || len(got) != 2 || got[0].ID != "4" || !got[0].IsFromMe || got[1].ID != "8" {
+		t.Fatal(got, err)
+	}
+	if _, err = selectedAnchors(a.db, "oops"); err == nil {
+		t.Fatal("bad selection")
+	}
+}

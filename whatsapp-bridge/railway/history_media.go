@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"go.mau.fi/whatsmeow/types"
@@ -62,6 +65,46 @@ func claimMediaRun(db *sql.DB, run string) (bool, error) {
 	return n == 1, err
 }
 
+// For a one-time targeted sync, select only unambiguous inbound timestamps.
+// Anchor a few messages later if possible, otherwise at the last known one.
+func selectedAnchors(db *sql.DB, list string) ([]types.MessageInfo, error) {
+	values := strings.Split(list, ",")
+	if len(values) > 25 {
+		return nil, errors.New("too many windows")
+	}
+	var result []types.MessageInfo
+	for _, v := range values {
+		ts, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || ts <= 0 {
+			return nil, errors.New("invalid timestamp")
+		}
+		var i types.MessageInfo
+		var chat string
+		var at int64
+		err = db.QueryRow(`SELECT chat_jid,id,timestamp,is_from_me FROM (
+ SELECT chat_jid,id,timestamp,is_from_me FROM messages WHERE chat_jid=(
+ SELECT min(chat_jid) FROM messages WHERE timestamp=? AND is_from_me=0 HAVING count(*)=1)
+ AND timestamp>=? ORDER BY timestamp,id LIMIT 4)
+ ORDER BY timestamp DESC,id DESC LIMIT 1`, ts, ts).Scan(&chat, &i.ID, &at, &i.IsFromMe)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !validChat.MatchString(chat) || i.ID == "" {
+			continue
+		}
+		i.Chat, err = types.ParseJID(chat)
+		if err != nil {
+			continue
+		}
+		i.Timestamp = time.Unix(at, 0)
+		result = append(result, i)
+	}
+	return result, nil
+}
+
 func (a *app) syncMediaHistory() {
 	run := os.Getenv("ATTACHMENT_HISTORY_RUN")
 	if run == "" {
@@ -75,7 +118,14 @@ func (a *app) syncMediaHistory() {
 	if !ok {
 		return
 	}
-	anchors, err := mediaAnchors(a.db)
+	var anchors []types.MessageInfo
+	count := 50
+	if list, selected := strings.CutPrefix(run, "timestamps:"); selected {
+		anchors, err = selectedAnchors(a.db, list)
+		count = 8
+	} else {
+		anchors, err = mediaAnchors(a.db)
+	}
 	if err != nil {
 		log.Print("Media history selection failed")
 		return
@@ -91,7 +141,7 @@ func (a *app) syncMediaHistory() {
 			break
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		_, err = a.client.SendPeerMessage(ctx, a.client.BuildHistorySyncRequest(&i, 50))
+		_, err = a.client.SendPeerMessage(ctx, a.client.BuildHistorySyncRequest(&i, count))
 		cancel()
 		if err != nil {
 			failed++
