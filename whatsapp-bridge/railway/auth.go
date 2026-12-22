@@ -220,7 +220,7 @@ func (a *app) routes() http.Handler {
 			http.Error(w, "Unauthorized", 401)
 			return
 		}
-		h.ServeHTTP(w, r)
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deletionOwner{}, a.hash(token))))
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
