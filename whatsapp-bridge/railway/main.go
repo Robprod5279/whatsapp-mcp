@@ -28,6 +28,7 @@ type app struct {
 	vault          cipher.AEAD
 	mediaMu        sync.Mutex
 	fetch          func(context.Context, whatsmeow.DownloadableMessage, whatsmeow.File) error
+	renew          func(context.Context, *types.MessageInfo, []byte) (string, error)
 	db             *sql.DB
 	base, password string
 	client         *whatsmeow.Client
@@ -74,6 +75,7 @@ func main() {
 	c := whatsmeow.NewClient(device, nil)
 	a.client = c
 	a.fetch = c.DownloadToFile
+	a.renew = a.renewPath
 	c.AddEventHandler(a.event)
 	go a.retryVotes()
 	a.send = func(ctx context.Context, j types.JID, body string) (string, error) {

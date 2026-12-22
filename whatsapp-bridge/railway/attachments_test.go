@@ -20,6 +20,7 @@ import (
 	wa "go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/proto/waWeb"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 )
@@ -233,5 +234,46 @@ func TestCaptionHistory(t *testing.T) {
 	r := get(t, a, "history", "", "inaccessible")
 	if r.Caption != "facture" || r.File.Name != "ticket.pdf" {
 		t.Fatal(r)
+	}
+}
+
+func TestRenewal(t *testing.T) {
+	a := fakeApp(t)
+	m := fakePoll("old", 1)
+	h := sha256.Sum256([]byte("PDF"))
+	m.Message = &wa.Message{DocumentMessage: &wa.DocumentMessage{MediaKey: make([]byte, 32), FileSHA256: h[:], FileEncSHA256: make([]byte, 32), DirectPath: new("/old")}}
+	a.record(m, "")
+	count := 0
+	a.renew = func(_ context.Context, i *types.MessageInfo, _ []byte) (string, error) {
+		count++
+		if i.ID != "old" || i.Chat.String() != group || !i.IsGroup || i.Sender != m.Info.Sender {
+			t.Fatal("wrong message")
+		}
+		return "/new", nil
+	}
+	a.fetch = func(context.Context, whatsmeow.DownloadableMessage, whatsmeow.File) error {
+		return whatsmeow.ErrMediaDownloadFailedWith403
+	}
+	get(t, a, "old", "", "inaccessible")
+	if count != 0 {
+		t.Fatal("retry after denial")
+	}
+	a.fetch = func(_ context.Context, r whatsmeow.DownloadableMessage, f whatsmeow.File) error {
+		if r.GetDirectPath() == "/old" {
+			f.Write([]byte("discard"))
+			return whatsmeow.ErrMediaDownloadFailedWith410
+		}
+		if r.GetDirectPath() != "/new" {
+			t.Fatal("path")
+		}
+		_, err := f.Write([]byte("PDF"))
+		return err
+	}
+	if get(t, a, "old", "", "available").Base64 != "UERG" || count != 1 {
+		t.Fatal("retry")
+	}
+	get(t, a, "old", "", "available")
+	if count != 1 {
+		t.Fatal("cache")
 	}
 }

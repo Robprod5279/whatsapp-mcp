@@ -69,7 +69,7 @@ opération à la fois, délai de 45 secondes. Les gros fichiers peuvent demander
 de nombreux appels. La lecture par flux de certains MP4, les documents protégés,
 les codecs rares et les scans complexes peuvent échouer. Un échec de conversion
 laisse l’original vérifié accessible. L’ancien historique perdu doit être
-reçu de nouveau par synchronisation. Les liens expirés ne sont pas renouvelés
+reçu de nouveau par synchronisation. Pour les erreurs 404 et 410 avec clé disponible, le connecteur demande au téléphone de renouveler le lien une fois
 automatiquement.
 
 ## Validation et activation ultérieure

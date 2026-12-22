@@ -306,8 +306,16 @@ func (a *app) materialize(ctx context.Context, q MediaRequest, r reference, f *o
 			out.fail("inaccessible", "Session WhatsApp indisponible.")
 			return false
 		}
-		if err = a.fetch(ctx, r, limitedFile{f}); err != nil {
+		if err = a.downloadSource(ctx, q, r, f); err != nil {
 			switch {
+			case errors.Is(err, whatsmeow.ErrMediaNotAvailableOnPhone):
+				out.fail("inaccessible", "Le téléphone indique que le fichier est indisponible.")
+			case errors.Is(err, noRefresh):
+				out.fail("inaccessible", "Lien indisponible. Le téléphone n’a pas confirmé le renouvellement. Vérifiez sa connexion.")
+			case errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith403):
+				out.fail("inaccessible", "Accès au média refusé par WhatsApp.")
+			case errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith404), errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith410):
+				out.fail("inaccessible", "Le fichier reste indisponible sur les serveurs WhatsApp.")
 			case errors.Is(err, tooLarge):
 				out.fail("unsupported", "Limite de 128 Mio dépassée.")
 			case errors.Is(err, whatsmeow.ErrTooShortFile), errors.Is(err, whatsmeow.ErrInvalidMediaHMAC), errors.Is(err, whatsmeow.ErrInvalidMediaSHA256), errors.Is(err, whatsmeow.ErrInvalidMediaEncSHA256), errors.Is(err, whatsmeow.ErrInvalidUnencryptedMediaSHA256):
