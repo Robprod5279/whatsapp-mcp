@@ -152,6 +152,7 @@ func (a *app) event(evt any) {
 	case *events.Connected:
 		log.Print("WhatsApp connected")
 		go a.pollHistory()
+		go a.syncMediaHistory()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()
@@ -167,7 +168,12 @@ func (a *app) event(evt any) {
 		a.record(e, "")
 	case *events.HistorySync:
 		if e.Data.GetSyncType().String() == "ON_DEMAND" {
-			log.Print("On-demand history received")
+			defer func() {
+				var n int
+				if a.db.QueryRow("SELECT count(*) FROM attachments").Scan(&n) == nil {
+					log.Printf("On-demand history received, indexed attachments=%d", n)
+				}
+			}()
 		}
 		for _, conv := range e.Data.GetConversations() {
 			j, err := types.ParseJID(conv.GetID())
