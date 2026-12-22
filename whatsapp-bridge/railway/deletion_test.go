@@ -39,8 +39,8 @@ func TestConfirmDeletion(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	c := Confirmation{v.Phrase, true}
-	for _, bad := range []Confirmation{{v.Phrase, false}, {"oui", true}} {
+	c := Confirmation{v.Token, v.Phrase, true}
+	for _, bad := range []Confirmation{{v.Token, v.Phrase, false}, {v.Token, "oui", true}, {"wrong", v.Phrase, true}} {
 		if _, _, e = a.confirmDeletion(ctx, nil, bad); e == nil {
 			t.Fatal("invalid")
 		}
@@ -57,6 +57,7 @@ func TestConfirmDeletion(t *testing.T) {
 		t.Fatal(e)
 	}
 	c.Phrase = v.Phrase
+	c.Token = v.Token
 	if _, r, e := a.confirmDeletion(ctx, nil, c); e != nil || r.Local != 1 {
 		t.Fatal(r, e)
 	}
@@ -101,14 +102,14 @@ func TestDeleteConversation(t *testing.T) {
 				}
 				return nil
 			}
-			if _, _, e = a.confirmDeletion(ctx, nil, Confirmation{v.Phrase, true}); e == nil || calls != 0 {
+			if _, _, e = a.confirmDeletion(ctx, nil, Confirmation{v.Token, v.Phrase, true}); e == nil || calls != 0 {
 				t.Fatal("changed")
 			}
 			_, v, e = a.prepareDeletion(ctx, nil, q)
 			if e != nil {
 				t.Fatal(e)
 			}
-			_, r, e := a.confirmDeletion(ctx, nil, Confirmation{v.Phrase, true})
+			_, r, e := a.confirmDeletion(ctx, nil, Confirmation{v.Token, v.Phrase, true})
 			if e != nil || r.Local != 3 || calls != 1 {
 				t.Fatal(r, e)
 			}
@@ -147,7 +148,7 @@ func TestPartialRevoke(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, r, e := a.confirmDeletion(ctx, nil, Confirmation{v.Phrase, true})
+	_, r, e := a.confirmDeletion(ctx, nil, Confirmation{v.Token, v.Phrase, true})
 	if e != nil || r.Local != 1 || len(r.Accepted) != 1 || r.Accepted[0] != "2" {
 		t.Fatal(r, e)
 	}
@@ -166,7 +167,7 @@ func TestRollbackAfterAcknowledgement(t *testing.T) {
 	if _, e = a.db.Exec("CREATE TRIGGER broken BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT,'disk error'); END"); e != nil {
 		t.Fatal(e)
 	}
-	_, r, e := a.confirmDeletion(ctx, nil, Confirmation{v.Phrase, true})
+	_, r, e := a.confirmDeletion(ctx, nil, Confirmation{v.Token, v.Phrase, true})
 	if e != nil || len(r.Accepted) != 1 || r.Local != 0 {
 		t.Fatal(r, e)
 	}

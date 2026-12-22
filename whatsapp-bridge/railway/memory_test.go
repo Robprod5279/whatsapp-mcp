@@ -87,17 +87,17 @@ func TestMemoryLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	a.send = func(_ context.Context, j types.JID, body string) (string, error) {
+	a.send = func(_ context.Context, j types.JID, body, id string) (string, error) {
 		calls++
 		if j.String() != jid || body != "Bonjour" {
 			t.Fatal("wrong send")
 		}
 		return "mock", nil
 	}
-	if _, _, err = a.deliver(ctx, nil, Send{true, "ex", "Bonjour"}); err == nil {
+	if _, _, err = a.deliver(ctx, nil, Send{"", "", true, "ex", "Bonjour"}); err == nil {
 		t.Fatal("old alias")
 	}
-	if _, r, err := a.deliver(ctx, nil, Send{true, "SAMPLE", "Bonjour"}); err != nil || r.ID != "mock" || calls != 1 {
+	if _, r, err := a.deliver(ctx, nil, Send{"", "", true, "SAMPLE", "Bonjour"}); err != nil || r.ID != "mock" || calls != 1 {
 		t.Fatal(err, r)
 	}
 	if _, n, err := a.erase(ctx, pref.ID, false); err != nil || n.Deleted != 1 {

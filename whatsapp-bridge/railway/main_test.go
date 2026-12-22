@@ -27,7 +27,7 @@ func testFlow(t *testing.T, callback string) {
 	defer a.db.Close()
 	check(a.initMemory(testKey, ""))
 	count := 0
-	a.send = func(_ context.Context, j types.JID, body string) (string, error) {
+	a.send = func(_ context.Context, j types.JID, body, id string) (string, error) {
 		if j.String() != chat || body != "test" {
 			t.Fatal("unexpected send")
 		}
@@ -89,7 +89,7 @@ func testFlow(t *testing.T, callback string) {
 	call("initialize", `{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}`, "serverInfo")
 	call("tools/list", "{}", "send_message")
 	call("tools/list", "{}", "confirm_deletion")
-	call("tools/call", `{"name":"prepare_deletion","arguments":{"chat_jid":"123456789@s.whatsapp.net","action":"messages","scope":"me","message_ids":["a"]}}`, "SUPPRIMER")
+	call("tools/call", `{"name":"prepare_deletion","arguments":{"chat_jid":"123456789@s.whatsapp.net","action":"messages","scope":"me","message_ids":["a"]}}`, "request_id")
 	call("tools/list", "{}", "get_attachment")
 	addDoc(a, "sample", "example.txt", "text/plain", []byte("synthetic"))
 	call("tools/call", `{"name":"get_attachment","arguments":{"chat_jid":"123456789@g.us","message_id":"sample","mode":"source"}}`, "c3ludGhldGlj")
@@ -123,6 +123,8 @@ func testFlow(t *testing.T, callback string) {
 	call("tools/call", `{"name":"send_message","arguments":{"chat_jid":"1111111@s.whatsapp.net","text":"test","confirmed":true}}`, "isError")
 	call("tools/call", `{"name":"send_message","arguments":{"chat_jid":"`+chat+`","text":"test","confirmed":false}}`, "isError")
 	call("tools/call", `{"name":"send_message","arguments":{"chat_jid":"`+chat+`","text":"test","confirmed":true}}`, "receipt")
+	call("tools/call", `{"name":"get_send_status","arguments":{"message_id":"receipt"}}`, `"status":"accepted"`)
+	call("tools/call", `{"name":"send_message","arguments":{"chat_jid":"`+chat+`","text":"test","confirmed":true}}`, `"duplicate_prevented":true`)
 	if count != 1 {
 		t.Fatal(count)
 	}
