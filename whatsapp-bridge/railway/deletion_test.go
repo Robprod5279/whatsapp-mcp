@@ -48,7 +48,9 @@ func TestConfirmDeletion(t *testing.T) {
 	if _, _, e = a.confirmDeletion(t.Context(), nil, c); e == nil {
 		t.Fatal("owner")
 	}
-	a.deletion.pending.expiry = time.Now().Add(-time.Minute)
+	if _, e = a.db.Exec("UPDATE deletion_requests SET expires_ms=?", time.Now().Add(-time.Minute).UnixMilli()); e != nil {
+		t.Fatal(e)
+	}
 	if _, _, e = a.confirmDeletion(ctx, nil, c); e == nil || calls != 0 {
 		t.Fatal("expired")
 	}

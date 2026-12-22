@@ -101,7 +101,7 @@ func TestVoiceAndReadback(t *testing.T) {
 	a.save(group, "Test", "one", "moi", "test", 100, true)
 	a.deletion.remote = func(context.Context, DeletionRequest, deleteItem) error { return nil }
 	q := DeletionRequest{group, "messages", "me", []string{"one"}}
-	_, first, _ := a.prepareDeletion(ctx, nil, q)
+	_, first, _ := a.prepareDeletion(ctx, nil, DeletionRequest{group, "clear", "me", nil})
 	_, v, _ := a.prepareDeletion(ctx, nil, q)
 	reply := "Oui, je confirme la suppression pour moi."
 	if _, _, e := a.confirmDeletion(ctx, nil, Confirmation{first.Token, reply, true}); e == nil {

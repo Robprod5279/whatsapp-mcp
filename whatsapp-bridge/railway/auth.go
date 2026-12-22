@@ -5,8 +5,10 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -97,7 +99,7 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 		reject(w)
 		return
 	}
-	if !a.login(w, r, "Autoriser ChatGPT ou Codex à lire vos discussions synchronisées et leurs pièces jointes et à envoyer des messages WhatsApp. Continuez uniquement si vous avez lancé cette connexion.") {
+	if !a.login(w, r, "Autoriser ChatGPT ou Codex à lire vos discussions synchronisées et leurs pièces jointes et à envoyer ou supprimer des messages et discussions WhatsApp après confirmation. Continuez uniquement si vous avez lancé cette connexion.") {
 		return
 	}
 	code := a.grant("code", id, redirect, ch, 120)
@@ -129,16 +131,56 @@ func (a *app) token(w http.ResponseWriter, r *http.Request) {
 		reject(w)
 		return
 	}
-	res, err := a.db.Exec("DELETE FROM grants WHERE hash=? AND kind=? AND client=? AND redirect=? AND challenge=? AND expiry>?", a.hash(raw), kind, id, redirect, ch, time.Now().Unix())
+	// A refresh rotates both bearer tokens but keeps the same authorization
+	// family. Never infer identity from the OAuth client shared by ChatGPT.
+	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		reject(w)
 		return
 	}
-	if n, _ := res.RowsAffected(); n != 1 {
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	if _, err = tx.Exec("DELETE FROM grants WHERE expiry<=?", now); err != nil {
+		reject(w)
+		return
+	}
+	var family string
+	err = tx.QueryRow("SELECT COALESCE(s.family,'') FROM grants g LEFT JOIN grant_sessions s ON s.grant_hash=g.hash WHERE g.hash=? AND kind=? AND client=? AND redirect=? AND challenge=? AND expiry>?", a.hash(raw), kind, id, redirect, ch, now).Scan(&family)
+	if errors.Is(err, sql.ErrNoRows) {
 		output(w, 400, obj{"error": "invalid_grant"})
 		return
 	}
-	output(w, 200, obj{"access_token": a.grant("access", id, "", "", 3600), "token_type": "Bearer", "expires_in": 3600, "scope": "whatsapp", "refresh_token": a.grant("refresh", id, "", "", 2592000)})
+	if err != nil {
+		reject(w)
+		return
+	}
+	if _, err = tx.Exec("DELETE FROM grants WHERE hash=?", a.hash(raw)); err != nil {
+		reject(w)
+		return
+	}
+	if family == "" {
+		family = rand.Text()
+	}
+	access, refresh := rand.Text()+rand.Text(), rand.Text()+rand.Text()
+	for _, g := range []struct {
+		token, kind string
+		ttl         int64
+	}{{access, "access", 3600}, {refresh, "refresh", 2592000}} {
+		h := a.hash(g.token)
+		if _, err = tx.Exec("INSERT INTO grants VALUES(?,?,?,'','',?)", h, g.kind, id, now+g.ttl); err != nil {
+			reject(w)
+			return
+		}
+		if _, err = tx.Exec("INSERT INTO grant_sessions VALUES(?,?)", h, family); err != nil {
+			reject(w)
+			return
+		}
+	}
+	if tx.Commit() != nil {
+		reject(w)
+		return
+	}
+	output(w, 200, obj{"access_token": access, "token_type": "Bearer", "expires_in": 3600, "scope": "whatsapp", "refresh_token": refresh})
 }
 func (a *app) pair(w http.ResponseWriter, r *http.Request) {
 	c, err := r.Cookie("__Host-pair")
@@ -215,12 +257,13 @@ func (a *app) routes() http.Handler {
 	h := a.mcpHandler()
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || !a.valid("access", token) {
+		var owner string
+		if !ok || len(token) <= 30 || a.db.QueryRowContext(r.Context(), "SELECT COALESCE(s.family,g.hash) FROM grants g LEFT JOIN grant_sessions s ON s.grant_hash=g.hash WHERE g.hash=? AND g.kind='access' AND expiry>?", a.hash(token), time.Now().Unix()).Scan(&owner) != nil {
 			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+a.base+`/.well-known/oauth-protected-resource/mcp", scope="whatsapp"`)
 			http.Error(w, "Unauthorized", 401)
 			return
 		}
-		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deletionOwner{}, a.hash(token))))
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deletionOwner{}, owner)))
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

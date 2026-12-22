@@ -183,9 +183,8 @@ func (a *app) sendTool(ctx context.Context, req *mcp.CallToolRequest, in Send) (
 func (a *app) confirmTool(ctx context.Context, req *mcp.CallToolRequest, in Confirmation) (*mcp.CallToolResult, DeletionReport, error) {
 	res, r, e := a.confirmDeletion(ctx, req, in)
 	if e != nil {
-		r.Status = "blocked"
-		r.Reason = e.Error()
-		return blocked(r), r, nil
+		confirmationFailure(&r, e)
+		return nil, r, nil
 	}
 	return res, r, nil
 }
