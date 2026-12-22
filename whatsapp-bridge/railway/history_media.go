@@ -112,7 +112,7 @@ func (a *app) syncMediaHistory() {
 	}
 	ok, err := claimMediaRun(a.db, run)
 	if err != nil {
-		log.Print("Media history unavailable")
+		a.issue("","media_history")
 		return
 	}
 	if !ok {
@@ -127,11 +127,12 @@ func (a *app) syncMediaHistory() {
 		anchors, err = mediaAnchors(a.db)
 	}
 	if err != nil {
-		log.Print("Media history selection failed")
+		a.issue("","media_selection")
 		return
 	}
 	var initial int
 	if a.db.QueryRow("SELECT count(*) FROM attachments").Scan(&initial) != nil {
+		a.issue("","media_count")
 		return
 	}
 	log.Printf("Media history windows=%d initial=%d", len(anchors), initial)
@@ -144,6 +145,7 @@ func (a *app) syncMediaHistory() {
 		_, err = a.client.SendPeerMessage(ctx, a.client.BuildHistorySyncRequest(&i, count))
 		cancel()
 		if err != nil {
+			a.issue(i.Chat.String(),"media_request")
 			failed++
 			if failed >= 3 {
 				break
@@ -153,5 +155,6 @@ func (a *app) syncMediaHistory() {
 		}
 		time.Sleep(2 * time.Second)
 	}
+	if sent+failed<len(anchors){a.issue("","media_interrupted")}
 	log.Printf("Media history requested=%d failed=%d planned=%d", sent, failed, len(anchors))
 }

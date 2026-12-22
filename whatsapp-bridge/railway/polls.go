@@ -175,6 +175,7 @@ func (a *app) retryBatch() {
 	}
 	rows, err := a.db.Query("SELECT chat,poll,event,voter,ms,pending FROM poll_events WHERE pending IS NOT NULL ORDER BY retry LIMIT 100")
 	if err != nil {
+		a.issue("", "votes_query")
 		return
 	}
 	type item struct {
@@ -187,12 +188,14 @@ func (a *app) retryBatch() {
 		var r item
 		if rows.Scan(&r.chat, &r.poll, &r.id, &r.voter, &r.ms, &r.raw) == nil {
 			batch = append(batch, r)
-		}
+		} else { log.Print("sync error vote_scan");a.monitor.failures.Add(1) }
 	}
 	rows.Close()
+	if rows.Err()!=nil {a.issue("","vote_rows")}
 	for _, r := range batch {
 		u := new(wa.PollUpdateMessage)
 		if proto.Unmarshal(r.raw, u) != nil {
+			a.issue(r.chat,"vote_decode")
 			continue
 		}
 		m := &events.Message{Message: &wa.Message{PollUpdateMessage: u}}
@@ -202,9 +205,9 @@ func (a *app) retryBatch() {
 		m.Info.IsGroup = m.Info.Chat.Server == types.GroupServer
 		v, err := a.client.DecryptPollVote(context.Background(), m)
 		if err == nil {
-			a.voteEvent(r.chat, r.poll, r.id, r.voter, r.ms, v, nil)
+			if a.voteEvent(r.chat, r.poll, r.id, r.voter, r.ms, v, nil)!=nil {a.issue(r.chat,"vote_write")}
 		} else {
-			a.db.Exec("UPDATE poll_events SET retry=? WHERE chat=? AND poll=? AND event=? AND pending IS NOT NULL", time.Now().Unix(), r.chat, r.poll, r.id)
+			if _,e:=a.db.Exec("UPDATE poll_events SET retry=? WHERE chat=? AND poll=? AND event=? AND pending IS NOT NULL", time.Now().Unix(), r.chat, r.poll, r.id);e!=nil{a.issue(r.chat,"vote_retry")}
 		}
 	}
 }
@@ -236,7 +239,7 @@ func (a *app) pollHistory() {
 		cancel()
 		if err != nil {
 			a.db.Exec("DELETE FROM poll_history WHERE chat=?", chat)
-			log.Print("Poll history request failed")
+			a.issue(chat,"poll_history")
 		} else {
 			log.Print("Poll history requested")
 		}
