@@ -33,6 +33,15 @@ func (a *app) planRecovery()error{
   WHERE sync_jobs.anchor<>excluded.anchor AND sync_jobs.state IN ('received','failed')`)
   if err!=nil{return err}
  }
+ // Upgrade only open jobs from the original scheduler once, without
+ // touching successful windows or increasing the three-attempt budget.
+ res,err=tx.Exec("INSERT OR IGNORE INTO sync_state VALUES('alias_retry_v1','',unixepoch(),1)")
+ if err!=nil{return err}
+ n,err=res.RowsAffected()
+ if err!=nil{return err}
+ if n>0 {
+  if _,err=tx.Exec("UPDATE sync_jobs SET due=min(due,unixepoch()+10) WHERE state='waiting' AND attempt<3");err!=nil{return err}
+ }
  // Administrative replay: unique run label and up to 25 exact JIDs.
  run:=os.Getenv("SYNC_RUN")
  if run!="" {
@@ -86,6 +95,19 @@ func (a *app) recoverOne(request func(types.MessageInfo)error)error{
  res,err:=a.db.Exec("UPDATE sync_jobs SET state='waiting',attempt=attempt+1,due=unixepoch()+? WHERE chat=? AND state=? AND anchor=?",120<<attempt,chat,state,i.ID)
  if err!=nil{return err}
  if n,e:=res.RowsAffected();e!=nil || n==0{return e}
+ // Use the verified other address on a retry. The anchor and
+ // tombstone checks remain tied to the stored chat.
+ if attempt>0 {
+  pn,lid:=a.pairIDs(context.Background(),chat)
+  if lid!="" && pn!=lid {
+   alternate:=lid
+   if chat==lid {alternate=pn}
+   j,parseErr:=types.ParseJID(alternate)
+   if parseErr!=nil{return parseErr}
+   i.Chat=j
+   log.Print("sync retry with verified alias")
+  }
+ }
  if err=request(i);err!=nil{a.issue(chat,"request")}else{log.Print("sync window requested")}
  return nil
 }

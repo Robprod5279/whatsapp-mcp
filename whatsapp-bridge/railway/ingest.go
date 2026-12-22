@@ -4,6 +4,7 @@ import (
  "context"
  "database/sql"
  "errors"
+ "log"
  "time"
 
  wa "go.mau.fi/whatsmeow/proto/waE2E"
@@ -11,7 +12,15 @@ import (
 )
 
 func (a *app) record(m *events.Message,name string) {
- if m==nil || m.Message==nil { a.issue("","empty_event");return }
+ if m==nil {a.issue("","empty_event");return}
+ if m.Message==nil {
+  chat:=m.Info.Chat.ToNonAD().String()
+  if m.SourceWebMsg!=nil && m.SourceWebMsg.GetMessageStubType()!=0 {
+   a.observe("unindexed_event",chat)
+   log.Print("sync history stub without content")
+  } else {a.issue(chat,"empty_event")}
+  return
+ }
  i:=m.Info
  chat:=i.Chat.ToNonAD().String()
  if m.IsViewOnce || m.IsViewOnceV2 || m.IsViewOnceV2Extension || m.IsEphemeral || m.SourceWebMsg.GetEphemeralDuration()!=0 || m.SourceWebMsg.GetEphemeralExpirationTimestamp()!=0 {return}
@@ -66,6 +75,12 @@ func (a *app) persistMessage(chat,name,id,sender,body string,ts int64,mine bool,
    var removed bool
    if err=tx.QueryRow("SELECT EXISTS(SELECT 1 FROM removed WHERE chat IN (?,?,?) AND id=?)",chat,pn,lid,id).Scan(&removed);err!=nil{return err}
    if removed{return nil}
+   // Enrich the original row on replay through a verified alias.
+   if lid!="" {
+    var existing string
+    lookup:=tx.QueryRow("SELECT chat_jid FROM messages WHERE chat_jid IN (?,?) AND id=? ORDER BY (chat_jid=?) DESC LIMIT 1",pn,lid,id,chat).Scan(&existing)
+    if lookup==nil {chat=existing} else if lookup!=sql.ErrNoRows{return lookup}
+   }
    var prev,author string
    var prior int64
    var outgoing bool

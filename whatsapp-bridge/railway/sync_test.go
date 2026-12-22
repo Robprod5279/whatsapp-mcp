@@ -64,3 +64,25 @@ func TestRecoverOffline(t *testing.T){
  if err!=nil || calls!=2 || r.Pending!=0 || r.Errors==0 || r.Check=="" || r.Complete || r.Indexed=="" {t.Fatal(calls,r,err)}
  countRows(t,a,"messages",2)
 }
+
+func TestAliasRecovery(t *testing.T){
+ t.Setenv("SYNC_RUN","")
+ a:=fakeApp(t)
+ a.save(voterLID,"","same",voterLID,"first",100,false)
+ a.save(voterPN,"","same",voterPN,"first",100,false)
+ countRows(t,a,"messages",1)
+ if err:=a.planRecovery();err!=nil{t.Fatal(err)}
+ var seen []string
+ for range 2 {
+  if _,err:=a.db.Exec("UPDATE sync_jobs SET due=0");err!=nil{t.Fatal(err)}
+  if err:=a.recoverOne(func(i types.MessageInfo)error{
+   seen=append(seen,i.Chat.String())
+   if i.ID!="same" || i.IsFromMe || i.Timestamp.Unix()!=100 {t.Fatal(i)}
+   if len(seen)==2 {a.historyArrived(i.Chat.String())}
+   return nil
+  });err!=nil{t.Fatal(err)}
+ }
+ if len(seen)!=2 || seen[0]!=voterLID || seen[1]!=voterPN {t.Fatal(seen)}
+ var state string
+ if err:=a.db.QueryRow("SELECT state FROM sync_jobs").Scan(&state);err!=nil || state!="received"{t.Fatal(state,err)}
+}
