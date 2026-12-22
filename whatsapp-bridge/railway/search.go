@@ -344,13 +344,15 @@ func (a *app) read(ctx context.Context, q Query, chats bool) (*mcp.CallToolResul
 			return nil, r, nil
 		}
 	}
-	stmt := "SELECT chat_jid,sender,content,is_from_me,timestamp,id FROM messages"
+	stmt := `SELECT chat_jid,sender,content,is_from_me,timestamp,m.id,
+ coalesce(b.kind,''),coalesce(b.filename,''),coalesce(b.mime,''),coalesce(b.size,0),b.ref IS NOT NULL
+ FROM messages m LEFT JOIN attachments b ON b.chat=m.chat_jid AND b.id=m.id`
 	var args []any
 	if selected != nil {
 		stmt += " WHERE chat_jid IN (?,?)"
 		args = []any{selected.Chat, selected.lid}
 	}
-	rows, err := a.db.QueryContext(ctx, stmt+" ORDER BY timestamp DESC,chat_jid,id", args...)
+	rows, err := a.db.QueryContext(ctx, stmt+" ORDER BY timestamp DESC,chat_jid,m.id", args...)
 	if err != nil {
 		return nil, r, unavailable
 	}
@@ -371,8 +373,10 @@ func (a *app) read(ctx context.Context, q Query, chats bool) (*mcp.CallToolResul
 	for rows.Next() {
 		var id string
 		var v Row
+		var meta Metadata
+		var hasRef bool
 		var ts int64
-		if rows.Scan(&v.Chat, &v.Sender, &v.Text, &v.Mine, &ts, &id) != nil {
+		if rows.Scan(&v.Chat, &v.Sender, &v.Text, &v.Mine, &ts, &id, &meta.Kind, &meta.Name, &meta.MIME, &meta.Size, &hasRef) != nil {
 			return nil, r, unavailable
 		}
 		if selected != nil && selected.lid != "" {
@@ -382,19 +386,29 @@ func (a *app) read(ctx context.Context, q Query, chats bool) (*mcp.CallToolResul
 			ids[id] = true
 		}
 		if search.key != "" {
-			parts := words(v.Text)
+			parts := words(v.Text + " " + meta.Name)
 			if strings.Contains(" "+strings.Join(parts, " ")+" ", phrase) {
 				*r.Whole++
 			} else if !strings.Contains(strings.Join(parts, ""), search.key) {
 				continue
 			}
-		} else if !strings.Contains(v.Text, search.raw) {
+		} else if !strings.Contains(v.Text+" "+meta.Name, search.raw) {
 			continue
 		}
 		oldest = ts
 		r.Total++
 		if r.Total <= q.Offset || len(r.Items) >= q.Limit {
 			continue
+		}
+		v.ID = id
+		v.AttachmentStatus = "absent"
+		if meta.Kind != "" {
+			meta.Chat = v.Chat
+			v.Attachment = &meta
+			v.AttachmentStatus = "present"
+			if !hasRef {
+				v.AttachmentStatus = "inaccessible"
+			}
 		}
 		if t := seen[v.Chat]; t != nil {
 			v.Chat = t.Chat

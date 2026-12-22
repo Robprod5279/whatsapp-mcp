@@ -97,7 +97,7 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 		reject(w)
 		return
 	}
-	if !a.login(w, r, "Autoriser ChatGPT ou Codex à lire vos discussions synchronisées et à envoyer des messages WhatsApp. Continuez uniquement si vous avez lancé cette connexion.") {
+	if !a.login(w, r, "Autoriser ChatGPT ou Codex à lire vos discussions synchronisées et leurs pièces jointes et à envoyer des messages WhatsApp. Continuez uniquement si vous avez lancé cette connexion.") {
 		return
 	}
 	code := a.grant("code", id, redirect, ch, 120)
